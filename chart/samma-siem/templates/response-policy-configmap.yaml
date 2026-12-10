@@ -1,0 +1,62 @@
+{{- /*
+The local response policy, read by the gate and the response destination.
+Always rendered: it is data, and the default says alert-only. Nothing here
+creates a workload.
+*/ -}}
+{{- $r := .Values.response -}}
+{{- if not (has $r.community.mode (list "alert-only" "enforce")) -}}
+{{- fail (printf "response.community.mode must be alert-only or enforce, not %q" (toString $r.community.mode)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+(s|m|h)$" (toString $r.ttlCap)) -}}
+{{- fail "response.ttlCap must be a duration in s, m or h, for example 24h" -}}
+{{- end -}}
+{{- if gt (int (include "samma-siem.seconds" $r.ttlCap)) 604800 -}}
+{{- fail "response.ttlCap must be at most 168h" -}}
+{{- end -}}
+{{- if eq (int (include "samma-siem.seconds" $r.ttlCap)) 0 -}}
+{{- fail "response.ttlCap must be above zero" -}}
+{{- end -}}
+{{- $lists := dict "response.allowlist" $r.allowlist "response.exclusions.extraRanges" $r.exclusions.extraRanges "response.exclusions.cdnRanges" $r.exclusions.cdnRanges -}}
+{{- range $name, $list := $lists -}}
+{{- range $list -}}
+{{- if not (regexMatch "^[0-9a-fA-F:.]+(/[0-9]{1,3})?$" (toString .)) -}}
+{{- fail (printf "%s: %q is not an address or CIDR" $name (toString .)) -}}
+{{- end -}}
+{{- if regexMatch "^(0\\.0\\.0\\.0|::)(/0)?$" (toString .) -}}
+{{- fail (printf "%s: %q would cover every address" $name (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "samma-siem.workloadName" (dict "root" . "suffix" "response-policy") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "samma-siem.labels" . | nindent 4 }}
+    app.kubernetes.io/component: response-policy
+data:
+  policy.yaml: |
+    schema: samma.response-policy/1
+    community:
+      mode: {{ $r.community.mode }}
+    ttl_cap: {{ $r.ttlCap }}
+    allowlist:
+    {{- range $r.allowlist }}
+      - {{ . | quote }}
+    {{- else }} []
+    {{- end }}
+    exclusions:
+      private:
+        # Built in, always on.
+        {{- range (list "127.0.0.0/8" "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16" "192.0.2.0/24" "198.51.100.0/24" "203.0.113.0/24" "224.0.0.0/4" "240.0.0.0/4" "::1/128" "fc00::/7" "fe80::/10" "ff00::/8" "2001:db8::/32") }}
+        - {{ . | quote }}
+        {{- end }}
+        {{- range $r.exclusions.extraRanges }}
+        - {{ . | quote }}
+        {{- end }}
+      cdn:
+      {{- range $r.exclusions.cdnRanges }}
+        - {{ . | quote }}
+      {{- else }} []
+      {{- end }}

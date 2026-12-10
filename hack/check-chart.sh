@@ -604,4 +604,42 @@ out=$(render --set detections.k8s.enabled=true --set-json 'lanes=[{"name":"k8s",
 grep -qF 'stream.SIEM_AUDIT.json' <<<"$out" && fail "lanes k8s still creates SIEM_AUDIT"
 true
 
+echo "== local response policy: alert-only by default, validated"
+out=$(render)
+pol=$(doc ci-samma-siem-response-policy ConfigMap)
+[ -n "$pol" ] || fail "no response policy ConfigMap"
+for want in 'schema: samma.response-policy/1' 'mode: alert-only' 'ttl_cap: 24h' 'allowlist: []' 'cdn: []' \
+  '- "10.0.0.0/8"' '- "192.168.0.0/16"' '- "fc00::/7"' '- "127.0.0.0/8"'; do
+  grep -qF -- "$want" <<<"$pol" || fail "default response policy lacks: $want"
+done
+grep -qF 'mode: enforce' <<<"$pol" && fail "the default response policy enforces"
+ad=$(doc ci-samma-siem-alert-destination Deployment)
+grep -qF 'RESPONSE_POLICY' <<<"$ad" && fail "alert-destination reads the response policy by default"
+grep -qF 'response-policy' <<<"$ad" && fail "alert-destination mounts the response policy by default"
+out=$(render --set response.community.mode=enforce --set response.ttlCap=6h \
+  --set-json 'response.allowlist=["198.18.0.7","2001:db8:1::/48"]' \
+  --set-json 'response.exclusions.cdnRanges=["173.245.48.0/20"]' --set-json 'response.exclusions.extraRanges=["192.88.99.0/24"]')
+pol=$(doc ci-samma-siem-response-policy ConfigMap)
+for want in 'mode: enforce' 'ttl_cap: 6h' '- "198.18.0.7"' '- "2001:db8:1::/48"' '- "173.245.48.0/20"' '- "192.88.99.0/24"' '- "10.0.0.0/8"'; do
+  grep -qF -- "$want" <<<"$pol" || fail "configured response policy lacks: $want"
+done
+out=$(render --set response.alertDestination.mount=true)
+ad=$(doc ci-samma-siem-alert-destination Deployment)
+for want in '- name: ALERTDEST_RESPONSE_POLICY_PATH' 'value: /etc/samma/response/policy.yaml' 'mountPath: /etc/samma/response' \
+  'name: ci-samma-siem-response-policy' 'checksum/response-policy:'; do
+  grep -qF -- "$want" <<<"$ad" || fail "mounted response policy lacks: $want"
+done
+out=$(render)
+for bad in 'response.community.mode=block' 'response.ttlCap=0h' 'response.ttlCap=169h' 'response.ttlCap=forever'; do
+  render --set "$bad" >/dev/null 2>&1 && fail "$bad rendered"
+done
+for bad in '["not-an-ip"]' '["10.0.0.0/8; drop"]' '["0.0.0.0/0"]' '["::/0"]'; do
+  for key in response.allowlist response.exclusions.cdnRanges response.exclusions.extraRanges; do
+    render --set-json "$key=$bad" >/dev/null 2>&1 && fail "$key=$bad rendered"
+  done
+done
+render --set-json 'response.allowlist=["0.0.0.0/0"]' >/dev/null 2>&1 && fail "a match-everything allowlist rendered"
+out=$(render -f "$chart/ci/all-enabled-values.yaml")
+grep -qF 'mode: alert-only' <<<"$(doc ci-samma-siem-response-policy ConfigMap)" || fail "all-enabled response policy is not alert-only"
+
 echo "chart render checks passed"

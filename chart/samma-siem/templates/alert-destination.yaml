@@ -10,7 +10,7 @@ same database; both tables are created at start.
 {{- if ge $timeout $ackWait -}}
 {{- fail (printf "alertDestination.messageTimeout (%s) must be below consumers.ackWait.alertDestination (%s)" $v.messageTimeout .Values.consumers.ackWait.alertDestination) -}}
 {{- end -}}
-{{- $reserved := list "ALERTDEST_TRANSPORT" "ALERTDEST_NATS_URL" "ALERTDEST_NATS_STREAM" "ALERTDEST_NATS_CONSUMER" "ALERTDEST_POSTGRES_DSN" "ALERTDEST_POSTGRES_DSN_FILE" "ALERTDEST_ROUTES_PATH" "ALERTDEST_ROUTES_PARAM" "ALERTDEST_DAEMON_MESSAGE_TIMEOUT" "ALERTDEST_SLACK_TOKEN_FILE" "ALERTDEST_GITHUB_TOKEN_FILE" -}}
+{{- $reserved := list "ALERTDEST_TRANSPORT" "ALERTDEST_NATS_URL" "ALERTDEST_NATS_STREAM" "ALERTDEST_NATS_CONSUMER" "ALERTDEST_POSTGRES_DSN" "ALERTDEST_POSTGRES_DSN_FILE" "ALERTDEST_ROUTES_PATH" "ALERTDEST_ROUTES_PARAM" "ALERTDEST_DAEMON_MESSAGE_TIMEOUT" "ALERTDEST_SLACK_TOKEN_FILE" "ALERTDEST_GITHUB_TOKEN_FILE" "ALERTDEST_RESPONSE_POLICY_PATH" -}}
 {{- /*
 Slack and GitHub tokens come from files, keys slack-token and github-token
 of alertDestination.existingSecret. A table that routes to either without
@@ -44,6 +44,9 @@ spec:
       annotations:
         # The table is read once at start: a change rolls the pods.
         checksum/routes: {{ include (print $.Template.BasePath "/alert-routes-configmap.yaml") . | sha256sum }}
+        {{- if .Values.response.alertDestination.mount }}
+        checksum/response-policy: {{ include (print $.Template.BasePath "/response-policy-configmap.yaml") . | sha256sum }}
+        {{- end }}
         {{- with .Values.workloads.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -70,6 +73,10 @@ spec:
               value: /etc/alert-destination/routes.yaml
             - name: ALERTDEST_DAEMON_MESSAGE_TIMEOUT
               value: {{ $v.messageTimeout | quote }}
+            {{- if .Values.response.alertDestination.mount }}
+            - name: ALERTDEST_RESPONSE_POLICY_PATH
+              value: /etc/samma/response/policy.yaml
+            {{- end }}
             {{- if $v.existingSecret }}
             # Both, whatever the table routes to: alert-destination builds
             # Slack or GitHub only when a route names it and ignores the
@@ -88,6 +95,11 @@ spec:
             - name: routes
               mountPath: /etc/alert-destination
               readOnly: true
+            {{- if .Values.response.alertDestination.mount }}
+            - name: response-policy
+              mountPath: /etc/samma/response
+              readOnly: true
+            {{- end }}
             - name: postgres
               mountPath: /var/run/secrets/siem-postgres
               readOnly: true
@@ -102,6 +114,11 @@ spec:
         - name: routes
           configMap:
             name: {{ $routes }}
+        {{- if .Values.response.alertDestination.mount }}
+        - name: response-policy
+          configMap:
+            name: {{ include "samma-siem.workloadName" (dict "root" . "suffix" "response-policy") }}
+        {{- end }}
         - name: postgres
           secret:
             secretName: {{ include "samma-siem.postgresSecret" . }}
