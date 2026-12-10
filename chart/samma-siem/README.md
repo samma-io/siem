@@ -676,6 +676,41 @@ Set `quickwit.tag` and `grafana.tag` to those shas (or `.digest`). The chart
 fails the render when either is enabled without one, and refuses `latest`.
 If the packages are private, list a pull Secret in `workloads.imagePullSecrets`.
 
+## Response policy
+
+How far this SIEM trusts the community blocklist (signed, pulled from samma.io
+by siem-reporter) and which addresses are never blocked. The chart renders it
+as the ConfigMap `<release>-response-policy` (`policy.yaml`) for the gate and
+the response destination. **Neither ships in this chart yet**, so today the
+ConfigMap is inert data and nothing is enforced.
+
+```yaml
+response:
+  community:
+    mode: alert-only      # or enforce
+  ttlCap: 24h
+  allowlist: ["198.18.0.7"]               # never blocked, from any source
+  exclusions:
+    extraRanges: []                       # on top of the built-in private ranges
+    cdnRanges: ["173.245.48.0/20"]        # your CDN's published ranges
+```
+
+- **Defaults are alert-only.** Community entries raise alerts and are never
+  blocked until `response.community.mode: enforce`.
+- **Allowlist and exclusions beat every block**, community or local. The
+  built-in private ranges (loopback, RFC 1918, CGNAT, link-local, ULA,
+  multicast, documentation, reserved) cannot be turned off. CDN ranges are
+  yours to list: they change, and behind a CDN the client address is the CDN's,
+  so blocking it blocks everyone using it.
+- **`ttlCap`** is the longest any block lasts (at most 168h). A longer request
+  is refused, not shortened.
+- The chart refuses an unknown mode, a bad duration, an entry that is not an
+  address or CIDR, and `0.0.0.0/0` or `::/0` in any list.
+- `response.alertDestination.mount: true` mounts the policy into
+  alert-destination and sets `ALERTDEST_RESPONSE_POLICY_PATH`. Leave it off
+  until the image reads the file (samma-io/alert-destination#16); turning it on
+  rolls the pods.
+
 ## Values
 
 | Key | Default | What |
@@ -688,6 +723,11 @@ If the packages are private, list a pull Secret in `workloads.imagePullSecrets`.
 | `auditCollector.logDir`, `.logFile` | `/var/log/audit/kube`, `kube-apiserver.log` | Where the API server writes its audit log (Talos default) |
 | `auditCollector.nodeSelector`, `.tolerations` | control-plane | Where the audit collector runs |
 | `streams.audit.maxAge`, `.maxBytes` | `3d`, `64MiB` | `SIEM_AUDIT` limits (with `detections.k8s`) |
+| `response.community.mode` | `alert-only` | `alert-only` or `enforce` for community blocklist entries, see "Response policy" |
+| `response.ttlCap` | `24h` | Longest block, at most `168h` |
+| `response.allowlist` | `[]` | Addresses and CIDRs never blocked |
+| `response.exclusions.{extraRanges,cdnRanges}` | `[]` | More ranges never blocked, and your CDN's ranges |
+| `response.alertDestination.mount` | `false` | Mount the policy into alert-destination |
 | `lanes` | `[]` | Advanced: lanes beyond the detections, see "Lanes" |
 | `serviceLanes` | `[]` | Advanced: `{name, namespaces}` per service lane beyond the detections, see "Service lanes" |
 | `osqueryGateway.existingSecret` | empty | TLS Secret of the osquery gateway, required with `detections.osquery` |

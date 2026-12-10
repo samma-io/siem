@@ -630,6 +630,45 @@ alertDestination:
     limits:
       memory: 128Mi
 
+# Local response policy: how far this SIEM trusts the community blocklist
+# (samma.io, signed, pulled by siem-reporter) and which addresses are never
+# blocked whatever any list says. Rendered as the ConfigMap
+# <release>-response-policy (policy.yaml). The gate and the response
+# destination read it; neither ships in this chart yet, so with the defaults
+# nothing is enforced and nothing reads the file.
+#
+# The defaults are safe: community entries only raise alerts. An empty
+# allowlist and the built-in private ranges still apply in every mode.
+response:
+  community:
+    # alert-only: a request from a community-listed address is logged and
+    # alerted on, never blocked. enforce: the gate answers 403 for it, until
+    # the entry expires (capped by ttlCap) and unless an exclusion matches.
+    mode: alert-only
+  # Longest time any entry blocks, community or local. A longer TTL asked for
+  # is refused, not shortened. Go duration (s, m, h), at most 168h. The
+  # decisions store default is 24h.
+  ttlCap: 24h
+  # Addresses and CIDRs never blocked, from any source. ALLOW wins over BLOCK.
+  # Your own offices, monitoring probes, partners' egress.
+  allowlist: []
+  exclusions:
+    # Never blocked, and not configurable off: loopback, RFC 1918, CGNAT,
+    # link-local, ULA, multicast, documentation and reserved space (the
+    # decisions store refuses them too). Add more here.
+    extraRanges: []
+    # Content delivery networks and proxies in front of this cluster. Their
+    # addresses are shared by thousands of clients, so blocking one blocks
+    # them all; and behind a CDN the client address is the CDN's. List the
+    # provider's published ranges here (they change; keep them current). Empty
+    # means none are excluded, which is only right when no CDN is in front.
+    cdnRanges: []
+  # Mount the policy into alert-destination (ALERTDEST_RESPONSE_POLICY_PATH).
+  # Off: only needs turning on with an alert-destination image that reads it
+  # (samma-io/alert-destination#16). Turning it on rolls the pods.
+  alertDestination:
+    mount: false
+
 # siem-storage (samma-io/siem-storage): stores SIEM_LOGS in Postgres
 # siem_events (consumer storage-logs) and archives SIEM_LOGS and SIEM_ALERTS
 # to S3 (consumers storage-s3-logs, storage-s3-alerts). It never writes
