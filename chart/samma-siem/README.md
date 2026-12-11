@@ -45,9 +45,26 @@ helm repo add minio https://charts.min.io/
 helm dependency build chart/samma-siem
 # The Postgres Secret (postgres.existingSecret, default siem-postgres) must
 # exist first; see "Postgres" below.
-helm upgrade --install samma-siem chart/samma-siem -n samma-siem --create-namespace
+helm upgrade --install samma-siem chart/samma-siem -n samma-siem --create-namespace \
+  --set minio.existingSecret=samma-siem-minio
 kubectl -n samma-siem logs job/samma-siem-streams
 ```
+
+The chart refuses to render the bundled MinIO without credentials it can keep
+stable: set `minio.existingSecret` (a Secret with the keys `rootUser` and
+`rootPassword`) or both `minio.rootUser` and `minio.rootPassword`. For a
+throwaway install, `--set minio.allowGeneratedCredentials=true` restores the old
+behaviour (credentials generated at install).
+
+**Installers that wait (`helm --wait`, Ankra stack profiles).** The streams and
+bucket Jobs are post-install hooks, which Helm runs only after `--wait` has seen
+the workloads Ready, and the workloads cannot be Ready before the Jobs have run.
+Set `--set jobs.asHooks=false`: the Jobs then ship as ordinary release resources
+(named `<release>-streams-r<revision>` and `<release>-bucket-r<revision>`), Helm
+creates them with everything else and `--wait` waits for them to complete.
+
+**Published chart.** A `chart-v<version>` tag (matching `Chart.yaml`) publishes the
+chart to `oci://ghcr.io/samma-io/charts/samma-siem` (`.github/workflows/release-chart.yml`).
 
 To use a NATS you already run (the JetStream NATS in `samma`, for example):
 
@@ -760,7 +777,9 @@ response:
 | `s3.forcePathStyle` | `true` | Path-style addressing (MinIO); siem-storage and Quickwit |
 | `minioClient.image`, `.tag`, `.digest` | `cgr.dev/chainguard/minio-client` + digest | Image of the bucket Job |
 | `minio.enabled` | `true` | Install the `minio` chart (5.4.0), standalone, one 10Gi PVC |
-| `minio.existingSecret` | empty | Secret with `rootUser` and `rootPassword` |
+| `minio.existingSecret` | empty | Secret with `rootUser` and `rootPassword`; required unless `minio.rootUser` and `rootPassword` are set or `minio.allowGeneratedCredentials` is true |
+| `minio.allowGeneratedCredentials` | `false` | Dev opt-in: let the minio chart generate the root credentials |
+| `jobs.asHooks` | `true` | Run the streams and bucket Jobs as Helm hooks; `false` for installers that wait for Ready |
 | `dashboard.enabled` | `false` | Report to the Samma dashboard, see "Reporting to the Samma dashboard" |
 | `dashboard.url` | `https://www.samma.io` | Dashboard base URL; must be `https` |
 | `dashboard.key` | empty | The SIEM key; the chart makes Secret `<release>-samma-siem-reporter-key` |
@@ -818,7 +837,7 @@ Notes:
 - **Credentials and GitOps.** With empty `minio.rootUser` / `rootPassword`, the
   minio chart keeps the Secret already in the cluster, or generates one at install.
   `helm template` cannot read the cluster, so it generates new credentials on every
-  render. A GitOps tool needs `minio.existingSecret`.
+  render. The chart refuses this by default: set `minio.existingSecret`, or opt in with `minio.allowGeneratedCredentials`.
 - **The bucket Job** has no shell. mc reads `MC_HOST_s3`, which the kubelet builds
   from the Secret, so the access key and secret must be URL-safe. MinIO's
   generated ones are alphanumeric. The Job runs only with `minio.enabled`. With
@@ -836,10 +855,10 @@ Notes:
 
 ```bash
 helm dependency build   # after the two `helm repo add` above chart/samma-siem
-helm lint --strict chart/samma-siem
-helm lint --strict chart/samma-siem -f chart/samma-siem/ci/all-lanes-values.yaml
-helm lint --strict chart/samma-siem -f chart/samma-siem/ci/all-enabled-values.yaml
-helm template ci chart/samma-siem --namespace samma
+helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true
+helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-lanes-values.yaml
+helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-enabled-values.yaml
+helm template ci chart/samma-siem --namespace samma --set minio.allowGeneratedCredentials=true
 hack/check-chart.sh            # streams, consumers, workloads and refusals: default, all lanes, all enabled
 ```
 

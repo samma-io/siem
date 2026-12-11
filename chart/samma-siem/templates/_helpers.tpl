@@ -474,6 +474,29 @@ argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 argocd.argoproj.io/sync-wave: "1"
 {{- end -}}
 
+{{- /*
+samma-siem.helmJobHook / samma-siem.jobNameSuffix: the streams and bucket Jobs
+are post-install/post-upgrade hooks by default. Helm's --wait does not run a
+post-install hook until the release's workloads are Ready, and the workloads
+cannot be Ready before the Jobs have created the consumers and the bucket, so
+an install with --wait (or an engine that always waits) deadlocks. With
+jobs.asHooks=false the Jobs are ordinary release resources instead: Helm applies
+them with everything else and --wait waits for them to complete. A Job's spec
+is immutable, so the name then carries the release revision, and every upgrade
+creates a fresh Job (the old one is pruned by Helm).
+*/ -}}
+{{- define "samma-siem.helmJobHook" -}}
+{{- if .Values.jobs.asHooks -}}
+helm.sh/hook: post-install,post-upgrade
+helm.sh/hook-weight: "0"
+helm.sh/hook-delete-policy: before-hook-creation
+{{- end -}}
+{{- end -}}
+
+{{- define "samma-siem.jobNameSuffix" -}}
+{{- if not .Values.jobs.asHooks }}-r{{ .Release.Revision }}{{ end -}}
+{{- end -}}
+
 {{- define "samma-siem.argocdWorkloadWave" -}}
 argocd.argoproj.io/sync-wave: "2"
 {{- end -}}

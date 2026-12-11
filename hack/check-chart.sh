@@ -5,7 +5,8 @@ set -euo pipefail
 chart=${1:-chart/samma-siem}
 helm=${HELM:-helm}
 fail() { echo "FAIL: $*" >&2; exit 1; }
-render() { "$helm" template ci "$chart" --namespace samma "$@"; }
+# CI renders opt in to generated MinIO credentials (the chart refuses them by default).
+render() { "$helm" template ci "$chart" --namespace samma --set minio.allowGeneratedCredentials=true "$@"; }
 
 # doc NAME KIND: the rendered document of that kind and metadata.name.
 doc() {
@@ -88,6 +89,24 @@ grep -qE 'type: (NodePort|LoadBalancer)' <<<"$out" && fail "render exposes a Ser
 # Hook Jobs exist.
 grep -qF 'name: ci-samma-siem-streams' <<<"$out" || fail "no streams Job"
 grep -qF 'name: ci-samma-siem-bucket' <<<"$out" || fail "no bucket Job"
+
+# MinIO credentials: refused when nothing sets them, unless opted in.
+"$helm" template ci "$chart" --namespace samma >/dev/null 2>&1 && fail "rendered MinIO without credentials or opt-in"
+refusal=$("$helm" template ci "$chart" --namespace samma 2>&1 || true)
+grep -qF 'minio.existingSecret is required' <<<"$refusal" || fail "the MinIO refusal does not name minio.existingSecret"
+"$helm" template ci "$chart" --namespace samma --set minio.existingSecret=m >/dev/null || fail "minio.existingSecret does not render"
+"$helm" template ci "$chart" --namespace samma --set minio.rootUser=u --set minio.rootPassword=p >/dev/null || fail "explicit MinIO root credentials do not render"
+"$helm" template ci "$chart" --namespace samma --set minio.rootUser=u >/dev/null 2>&1 && fail "rendered with rootUser but no rootPassword"
+"$helm" template ci "$chart" --namespace samma --set minio.enabled=false --set s3.existingSecret=s --set s3.endpoint=https://s3.example.invalid >/dev/null || fail "minio.enabled=false needs no MinIO credentials"
+
+# jobs.asHooks=false: the Jobs are release resources (no Helm hook), named per revision.
+nh=$(render --set jobs.asHooks=false)
+for job in ci-samma-siem-streams-r1 ci-samma-siem-bucket-r1; do
+  d=$(awk -v name="$job" '/^---/ { if (k && n) print buf; buf=""; k=0; n=0; next } { buf = buf $0 "\n" } $0 == "kind: Job" { k=1 } $0 == "  name: " name { n=1 } END { if (k && n) print buf }' <<<"$nh")
+  [ -n "$d" ] || fail "no Job $job with jobs.asHooks=false"
+  grep -qF 'helm.sh/hook' <<<"$d" && fail "Job $job is a Helm hook with jobs.asHooks=false"
+  grep -qF 'argocd.argoproj.io/sync-wave: "1"' <<<"$d" || fail "Job $job lost its ArgoCD wave with jobs.asHooks=false"
+done
 
 # Under ArgoCD the Jobs are Sync hooks in wave 1, after NATS and MinIO (wave
 # 0) and before the Deployments (wave 2); the Helm hooks stay for helm install.
