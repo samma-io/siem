@@ -4,14 +4,12 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "samma-siem.fullname" . }}-streams
+  name: {{ include "samma-siem.fullname" . }}-streams{{ include "samma-siem.jobNameSuffix" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "samma-siem.labels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "0"
-    helm.sh/hook-delete-policy: before-hook-creation
+    {{- include "samma-siem.helmJobHook" . | nindent 4 }}
     {{- include "samma-siem.argocdJobHook" . | nindent 4 }}
 spec:
   backoffLimit: 3

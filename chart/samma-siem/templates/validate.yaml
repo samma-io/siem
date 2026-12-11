@@ -1,0 +1,4 @@
+{{- /* Renders nothing; refuses values that would break an install. */ -}}
+{{- if and .Values.minio.enabled (not .Values.minio.existingSecret) (not (and .Values.minio.rootUser .Values.minio.rootPassword)) (not .Values.minio.allowGeneratedCredentials) -}}
+{{- fail "minio.existingSecret is required: with empty minio.rootUser and minio.rootPassword the MinIO root credentials are generated again on every helm template or GitOps render, and the siem-storage and Quickwit Secrets would rotate under the running MinIO. Create a Secret with the keys rootUser and rootPassword and set minio.existingSecret, or set both minio.rootUser and minio.rootPassword. For a throwaway install set minio.allowGeneratedCredentials=true." -}}
+{{- end -}}

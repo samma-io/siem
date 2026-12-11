@@ -303,6 +303,15 @@ consumers:
 
 # The image of the streams Job. Takes image, tag and digest: a digest
 # renders image@digest and wins over the tag.
+# How the streams and bucket Jobs run. true (default): Helm post-install and
+# post-upgrade hooks (ArgoCD runs them as Sync hooks in wave 1 either way).
+# false: ordinary release resources, named per release revision. Use false for
+# any installer that waits for Ready (helm --wait, Ankra stack profiles): the
+# workloads cannot become Ready before the Jobs have run, and Helm starts
+# post-install hooks only after the wait, so with true that deadlocks.
+jobs:
+  asHooks: true
+
 natsBox:
   image: natsio/nats-box
   tag: "0.18.1"
@@ -375,11 +384,16 @@ minio:
   replicas: 1
   # Root credentials. Empty: kept from the Secret already in the cluster,
   # else generated at install. `helm template` has no cluster to read from
-  # and generates new ones on every render; use existingSecret (keys
-  # rootUser, rootPassword) when a GitOps tool renders the chart.
+  # and generates new ones on every render, so a GitOps tool or stack engine
+  # would rotate them on every sync. The chart therefore refuses to render
+  # with all three of rootUser/rootPassword/existingSecret empty: set
+  # existingSecret (keys rootUser, rootPassword) or both rootUser and
+  # rootPassword. For a throwaway install that is fine with generated
+  # credentials, opt in with allowGeneratedCredentials.
   rootUser: ""
   rootPassword: ""
   existingSecret: ""
+  allowGeneratedCredentials: false
   persistence:
     enabled: true
     size: 10Gi

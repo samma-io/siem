@@ -33,15 +33,22 @@ jobs:
 
       - name: helm lint
         run: |
-          helm lint --strict chart/samma-siem
-          helm lint --strict chart/samma-siem -f chart/samma-siem/ci/all-lanes-values.yaml
-          helm lint --strict chart/samma-siem -f chart/samma-siem/ci/all-enabled-values.yaml
+          helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true
+          helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-lanes-values.yaml
+          helm lint --strict chart/samma-siem --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-enabled-values.yaml
 
       - name: helm template
         run: |
-          helm template ci chart/samma-siem --namespace samma > /dev/null
-          helm template ci chart/samma-siem --namespace samma -f chart/samma-siem/ci/all-lanes-values.yaml > /dev/null
-          helm template ci chart/samma-siem --namespace samma -f chart/samma-siem/ci/all-enabled-values.yaml > /dev/null
+          helm template ci chart/samma-siem --namespace samma --set minio.allowGeneratedCredentials=true > /dev/null
+          helm template ci chart/samma-siem --namespace samma --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-lanes-values.yaml > /dev/null
+          helm template ci chart/samma-siem --namespace samma --set minio.allowGeneratedCredentials=true -f chart/samma-siem/ci/all-enabled-values.yaml > /dev/null
+
+      - name: wait-safe Jobs and the MinIO credential refusal
+        run: |
+          helm template ci chart/samma-siem --namespace samma --set minio.allowGeneratedCredentials=true --set jobs.asHooks=false > /dev/null
+          if helm template ci chart/samma-siem --namespace samma > /dev/null 2>&1; then
+            echo "rendered MinIO without credentials" >&2; exit 1
+          fi
 
       - name: streams, consumers, workloads and refusals in the render
         run: hack/check-chart.sh chart/samma-siem

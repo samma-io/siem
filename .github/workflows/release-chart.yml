@@ -1,0 +1,87 @@
+name: Release chart
+
+# A release is a tag chart-v<version> on main, for example chart-v0.8.0. The
+# tag has to match version and appVersion in chart/samma-siem/Chart.yaml, so the
+# chart in git is the chart that ships. The workflow lints and renders the chart
+# with the same checks as chart.yml, packages it, and pushes it to
+# oci://ghcr.io/<owner>/charts (<owner> is the repository owner in lower case:
+# samma-io upstream). It uses only the workflow's own GITHUB_TOKEN; no other
+# secret is needed.
+on:
+  push:
+    tags: ["chart-v*"]
+
+env:
+  REGISTRY: ghcr.io
+  CHART: chart/samma-siem
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Verify, package and push the chart
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version from the tag and check Chart.yaml
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#chart-v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag $tag is not chart-v<major>.<minor>.<patch>[-<prerelease>]"
+            exit 1
+          fi
+          chart_version="$(awk '/^version:/ {print $2}' "$CHART/Chart.yaml" | tr -d '"')"
+          app_version="$(awk '/^appVersion:/ {print $2}' "$CHART/Chart.yaml" | tr -d '"')"
+          if [ "$chart_version" != "$version" ] || [ "$app_version" != "$version" ]; then
+            echo "::error::$CHART/Chart.yaml has version $chart_version and appVersion $app_version but the tag says $version. Set both to $version first."
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+
+      - name: helm dependency build
+        run: |
+          helm repo add nats https://nats-io.github.io/k8s/helm/charts/
+          helm repo add minio https://charts.min.io/
+          helm dependency build "$CHART"
+
+      - name: Lint and render the chart
+        run: |
+          for f in "" "-f $CHART/ci/all-lanes-values.yaml" "-f $CHART/ci/all-enabled-values.yaml"; do
+            # shellcheck disable=SC2086
+            helm lint --strict "$CHART" --set minio.allowGeneratedCredentials=true $f
+            # shellcheck disable=SC2086
+            helm template ci "$CHART" --namespace samma --set minio.allowGeneratedCredentials=true $f > /dev/null
+          done
+          hack/check-chart.sh "$CHART"
+
+      - name: Package the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          helm package "$CHART" --version "$VERSION" --app-version "$VERSION" --destination dist
+
+      - name: Push the chart to GHCR
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          OWNER: ${{ steps.version.outputs.owner }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login "$REGISTRY" --username "$GH_ACTOR" --password-stdin
+          helm push "dist/samma-siem-$VERSION.tgz" "oci://$REGISTRY/$OWNER/charts" 2>&1 | tee dist/helm-push.log
+          grep -Eo 'sha256:[0-9a-f]{64}' dist/helm-push.log | head -1 > dist/chart-digest.txt
+          test -s dist/chart-digest.txt
+          echo "Pushed oci://$REGISTRY/$OWNER/charts/samma-siem:$VERSION ($(cat dist/chart-digest.txt))" >> "$GITHUB_STEP_SUMMARY"
