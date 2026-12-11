@@ -344,7 +344,9 @@ s3:
 # URL-safe (MinIO's generated ones are alphanumeric).
 minioClient:
   image: cgr.dev/chainguard/minio-client
-  tag: latest
+  # Chainguard publishes only :latest on the free tier; the digest is the pin
+  # (the tag is ignored while digest is set, and the chart refuses latest without one).
+  tag: ""
   digest: "sha256:59f1924e417b6fcfdc0aca321e3bdebe8a56fd0efa7da80037d5eb65a203d687"
   pullPolicy: IfNotPresent
   runAsUser: 65532
